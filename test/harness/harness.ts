@@ -85,11 +85,176 @@ function logLine(line: string): void {
   while (logEl.childElementCount > 40) logEl.lastElementChild?.remove();
 }
 
+const STORAGE_KEY = "moo-session-insights:panel:v1";
+const ROOT_ID = "moo-session-insights-root";
+
+const geometryEl = document.getElementById("geometry-check");
+const geometryLines: string[] = [];
+let geometryPass = true;
+
+interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+function fmtRect(rect: Rect): string {
+  return `${rect.x},${rect.y} ${rect.w}x${rect.h}`;
+}
+
+function reportGeometry(line: string, ok: boolean): void {
+  geometryPass = geometryPass && ok;
+  geometryLines.push(`${ok ? "PASS" : "FAIL"}  ${line}`);
+  if (geometryEl) geometryEl.textContent = geometryLines.join("\n");
+  logLine(`geometry ${ok ? "PASS" : "FAIL"}: ${line}`);
+}
+
+function panelEl(): HTMLElement | null {
+  return document.querySelector<HTMLElement>(`#${ROOT_ID} .si-panel`);
+}
+
+function rectOf(el: Element): Rect {
+  const rect = el.getBoundingClientRect();
+  return {
+    x: Math.round(rect.left),
+    y: Math.round(rect.top),
+    w: Math.round(rect.width),
+    h: Math.round(rect.height),
+  };
+}
+
+function readStoredGeometry(): Rect | null {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const value = JSON.parse(raw) as Partial<Rect>;
+    if (
+      typeof value.x !== "number" ||
+      typeof value.y !== "number" ||
+      typeof value.w !== "number" ||
+      typeof value.h !== "number"
+    ) {
+      return null;
+    }
+    return { x: value.x, y: value.y, w: value.w, h: value.h };
+  } catch {
+    return null;
+  }
+}
+
+/** Synthetic pointers have no active pointer id, so the harness dispatches the
+ * moves at the handle itself instead of relying on pointer capture. */
+function pointer(target: Element, type: string, x: number, y: number): void {
+  target.dispatchEvent(
+    new PointerEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      pointerId: 1,
+      pointerType: "mouse",
+      isPrimary: true,
+      button: 0,
+      buttons: type === "pointerup" ? 0 : 1,
+      clientX: x,
+      clientY: y,
+    }),
+  );
+}
+
+function checkRestoredGeometry(): void {
+  const stored = readStoredGeometry();
+  if (!stored) {
+    reportGeometry("no stored geometry yet (first load)", true);
+    return;
+  }
+  const panel = panelEl();
+  if (!panel) {
+    reportGeometry("panel did not mount after reload", false);
+    return;
+  }
+  const rect = rectOf(panel);
+  reportGeometry(
+    `restored ${fmtRect(rect)} from ${fmtRect(stored)}`,
+    rect.x === stored.x && rect.y === stored.y && rect.w === stored.w && rect.h === stored.h,
+  );
+}
+
+function runGeometryTest(fresh = false): void {
+  if (fresh) {
+    geometryLines.length = 0;
+    geometryPass = true;
+  }
+  const panel = panelEl();
+  const head = document.querySelector<HTMLElement>(`#${ROOT_ID} .si-head`);
+  const grip = document.querySelector<HTMLElement>(`#${ROOT_ID} .si-resize`);
+  if (!panel || !head || !grip) {
+    reportGeometry("panel, header or resize grip missing", false);
+    return;
+  }
+
+  const start = rectOf(panel);
+  const dx = start.x + 40 + start.w < window.innerWidth ? 40 : -40;
+  const dy = start.y + 20 + start.h < window.innerHeight ? 20 : -20;
+  const hx = start.x + 40;
+  const hy = start.y + 8;
+  pointer(head, "pointerdown", hx, hy);
+  pointer(head, "pointermove", hx + dx / 2, hy + dy / 2);
+  pointer(head, "pointermove", hx + dx, hy + dy);
+  pointer(head, "pointerup", hx + dx, hy + dy);
+  const afterDrag = rectOf(panel);
+  reportGeometry(
+    `drag (${dx},${dy}): ${fmtRect(start)} -> ${fmtRect(afterDrag)}`,
+    afterDrag.x === start.x + dx &&
+      afterDrag.y === start.y + dy &&
+      afterDrag.w === start.w &&
+      afterDrag.h === start.h,
+  );
+
+  const dw = afterDrag.w + 40 <= 460 ? 40 : -40;
+  const dh = afterDrag.h + 30 <= 560 ? 30 : -30;
+  const gripRect = rectOf(grip);
+  const gx = gripRect.x + 6;
+  const gy = gripRect.y + 6;
+  pointer(grip, "pointerdown", gx, gy);
+  pointer(grip, "pointermove", gx + dw, gy + dh);
+  pointer(grip, "pointerup", gx + dw, gy + dh);
+  const afterResize = rectOf(panel);
+  reportGeometry(
+    `resize (${dw},${dh}): ${fmtRect(afterDrag)} -> ${fmtRect(afterResize)}`,
+    afterResize.w === afterDrag.w + dw &&
+      afterResize.h === afterDrag.h + dh &&
+      afterResize.x === afterDrag.x &&
+      afterResize.y === afterDrag.y,
+  );
+
+  // The overlay debounces its localStorage write by 150 ms.
+  window.setTimeout(() => {
+    const stored = readStoredGeometry();
+    const final = rectOf(panel);
+    reportGeometry(
+      `saved ${stored ? fmtRect(stored) : "nothing"}, panel ${fmtRect(final)}`,
+      stored !== null &&
+        stored.x === final.x &&
+        stored.y === final.y &&
+        stored.w === final.w &&
+        stored.h === final.h,
+    );
+  }, 400);
+}
+
 function refreshState(): void {
   if (!stateEl) return;
   const api = window.__mooSessionInsights;
   stateEl.textContent = api ? JSON.stringify(api.getState(), null, 2) : "mod API not present";
 }
+
+// A synthetic pointer never becomes an active pointer, so the browser throws
+// from setPointerCapture. Real drags rely on capture to keep following the
+// pointer outside the handle; the harness only needs moves at the handle.
+Element.prototype.setPointerCapture = () => undefined;
+Element.prototype.releasePointerCapture = () => undefined;
+Element.prototype.hasPointerCapture = () => false;
 
 window.WebSocket = FakeSocket as unknown as typeof WebSocket;
 window.msgpack = { encode: msgpackEncode, decode: msgpackDecode };
@@ -126,6 +291,17 @@ function bootstrap(): void {
   if (gameLike instanceof FakeSocket) gameLike.open();
 
   window.setInterval(refreshState, 250);
+
+  // Restore check runs before the automatic drag so it sees the geometry the
+  // previous page load saved.
+  window.setTimeout(checkRestoredGeometry, 700);
+  window.setTimeout(() => runGeometryTest(), 1800);
+
+  document.getElementById("run-geometry")?.addEventListener("click", () => runGeometryTest(true));
+  document.getElementById("reset-geometry")?.addEventListener("click", () => {
+    window.localStorage.removeItem(STORAGE_KEY);
+    window.location.reload();
+  });
 
   document.querySelectorAll<HTMLButtonElement>("[data-emit]").forEach((button) => {
     button.addEventListener("click", () => {
@@ -186,6 +362,8 @@ declare global {
     __harness?: {
       emit(type: string, args?: unknown[]): void;
       socket(): FakeSocket | null;
+      geometry: () => { pass: boolean; lines: string[] };
+      runGeometryTest: (fresh?: boolean) => void;
     };
   }
 }
@@ -193,4 +371,6 @@ declare global {
 window.__harness = {
   emit,
   socket: () => socket,
+  geometry: () => ({ pass: geometryPass, lines: geometryLines.slice() }),
+  runGeometryTest: (fresh?: boolean) => runGeometryTest(fresh),
 };
