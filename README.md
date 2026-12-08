@@ -8,7 +8,9 @@ gold per minute, time survived, and a short damage/heal feed.
 
 No gameplay changes, no automation, no input injection, no cheating. The mod only reads
 frames and renders DOM. Session totals (kills, deaths, best streak, gold, lives) carry
-across a reload; the current life never does.
+across a reload; the current life never does. A low-health prompt, a session block and a
+recent-lives list make the panel useful mid-fight, and the whole session can be copied out
+as JSON.
 
 ```
 +-- SESSION INSIGHTS - AJ ---------------- - x --+
@@ -16,13 +18,16 @@ across a reload; the current life never does.
 | FOOD 100   WOOD 65   STONE 30   GOLD 120       |
 | KILLS 2    STREAK x2   DEATHS 1                |
 | GOLD/MIN 34   THIS LIFE 2m 10s   AGE 3         |
+| SESSION  KILLS 14  DEATHS 3  K/D 4.7  BEST x5  |
 | DAMAGE AND HEALS                               |
 | -25 taken                              3s ago  |
 | +31 dealt                              6s ago  |
 | +8 healed                              9s ago  |
+| RECENT LIVES                                   |
+| 2m 30s  2 kills  340g               18s ago    |
 | active | page msgpack        rx 412 tx 96      |
 +------------------------------------------------+
-  last hit: -25 (3s ago), hp 76
+  last hit: -25 (3s ago), hp 76 - 12/s taken
 ```
 
 ## What it tracks, and where the numbers come from
@@ -67,7 +72,7 @@ moo dev                      # watches the folder and syncs it to your cloud wor
 document-start, before the game creates its socket. Publish a release with:
 
 ```bash
-moo publish patch -m "Session Insights 1.0.0"
+moo publish patch -m "Session Insights 1.2.0"
 ```
 
 ### Option B - Studio
@@ -89,6 +94,8 @@ runtime dependencies.
 | Show/hide the panel | `Alt+Shift+S` or the `x` button |
 | One-line bar | `Alt+Shift+C` or the `min` / `full` button |
 | Remove the mod | `Alt+Shift+U` or the `unload` link in the footer (reload to bring it back) |
+| Reset the session totals | the `reset` link in the Session block |
+| Copy the session as JSON | the `copy` link in the footer (console fallback) |
 | Move | drag the header |
 | Resize | drag the bottom-right corner |
 | Collapse | the `-` button |
@@ -114,16 +121,29 @@ health, gold and streak. It stays that way across reloads, and expands back to t
 panel automatically when a **new** life starts after the one already on screen. The first
 life after a page load does not expand it, so reloading mid-game keeps the bar you chose.
 
+Up to 10 finished lives are stored alongside the totals under the same key, rendered as
+"Recent lives" and included in the JSON copy. `reset` in the Session block clears the
+stored totals and history immediately, while the life in progress keeps counting; `copy`
+in the footer puts the session on the clipboard, or in the console when the browser
+refuses clipboard access.
+
 That is the only storage the mod touches: two namespaced keys, both readable in the
 browser's storage inspector.
+
+### Low health alert
+
+At or below 35% health the panel border pulses and a red line appears above the HP bar:
+`low hp - eat now (E)` while you have food, `low hp - no food` otherwise. The last-hit line
+also reports damage per second over the previous 10 seconds. This is a prompt, not an
+action: the mod never synthesises a keypress, a click or a game call.
 
 ## Build and test locally
 
 ```bash
 npm install
 npm run typecheck     # tsc --noEmit
-npm test              # 31 unit tests (decoder, packets, reducer, session store), run with node:test
-npm run build         # dist/session-insights.js, ~61 KB unminified IIFE
+npm test              # 40 unit tests (decoder, packets, reducer, session store, panel helpers)
+npm run build         # dist/session-insights.js, ~71 KB unminified IIFE
 npm run harness:build
 npm run harness:serve # http://localhost:3000
 ```
@@ -154,8 +174,9 @@ npm dependencies, so the source can be compiled by the Studio without an install
 | `src/msgpack.ts` | dependency-free msgpack decoder (fallback for the page global) |
 | `src/decoder.ts` | pure frame decoder: ArrayBuffer/Uint8Array to `[type, args]`, page decoder first, guarded fallbacks, failure stats |
 | `src/packets.ts` | pure mapping from verified wire types to semantic session events |
-| `src/state.ts` | pure reducer, bounded feed, derived gold/min and life duration |
-| `src/ui.ts` | panel DOM, drag, resize, rendering, life summary |
+| `src/state.ts` | pure reducer, bounded feed and history, derived gold/min, damage per second and life duration |
+| `src/session-store.ts` | session totals and life history persistence, validated on read |
+| `src/ui.ts` | panel DOM, drag, resize, rendering, alert state, life summary, copy and reset |
 | `src/ui-css.ts` | namespaced stylesheet and panel geometry limits |
 | `src/ui-support.ts` | panel settings, localStorage persistence and formatting helpers |
 | `src/index.ts` | WebSocket hook (constructor wrap, send tee, message listener), rendering loop, hotkeys, teardown |
@@ -186,6 +207,9 @@ state is allocated.
   no radar, ESP, aim or automation of any kind.
 - Text frames are not decoded. If the protocol ever moved away from msgpack, the panel
   would report decode failures instead of guessing.
+- The low-health alert is visual only: no sound, and it is a prompt rather than an action.
+  Clipboard access can be refused by the browser, in which case `copy` logs the JSON to
+  the console instead.
 - The panel is an overlay. The loader's own header comment states a platform rule of
   "zero visual DOM overlays on sandbox screens"; nothing in the loader enforces it, but a
   UI mod may be judged differently in the Community Gallery. Keep the unload hotkey in
@@ -201,7 +225,7 @@ install, including this one, as code with full access to the page.
 
 ## What was verified
 
-- `npm run typecheck` passes; `npm test` passes 31/31; `npm run build` produces the bundle.
+- `npm run typecheck` passes; `npm test` passes 40/40; `npm run build` produces the bundle.
 - The built mod was loaded in Chromium through the repo's harness on 2026-12-08. The panel
   rendered, decoded 19 frames, updated health/resources/gold/kills/deaths/age, showed the
   last-hit readout, the five-entry feed and the life summary, and recorded one outgoing
@@ -219,6 +243,14 @@ install, including this one, as code with full access to the page.
   read exactly those totals back before the first spawn frame, and the second life
   continued from them (`lives:4,kills:4,deaths:2`). Toggling `min` gave a 171x54 bar with the
   full body hidden, and a respawn expanded it back to the saved 328x306 panel.
+- v1.2.0 was checked the same way on 2026-12-08, all seven harness checks passing. The
+  Session block rendered `Kills 8 / Deaths 3 / K/D 2.7 / Best x2` with `480g`, Recent lives
+  showed `6s 2 kills 120g 16s ago`, and a forced self `h` frame at 20 HP produced
+  `low hp - eat now (E)` with the pulsing border and `- 8/s taken` on the last-hit line.
+  The `reset` link and `resetSession()` both zeroed totals and history in state and in
+  storage while the live life kept counting, and compact mode hid the alert and session
+  block. The geometry-write check now captures the panel rectangle before the compact
+  toggle can race it, which fixed a flaky FAIL in the harness itself.
 - Not verified: the live sandbox (no MooModding login), the Studio compiler with this
   multi-file source, `moo dev`/`moo publish`, and how the real server's `"h"` broadcasts
   behave for the local player. See `PLATFORM-REVIEW.md` for the platform research and its
