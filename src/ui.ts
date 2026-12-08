@@ -35,6 +35,9 @@ import {
   summaryText,
 } from "./ui-support";
 
+
+const SUMMARY_VISIBLE_MS = 15000;
+
 export interface OverlayMeta {
   readonly connection: "waiting" | "active" | "closed" | "unsupported";
   readonly rx: number;
