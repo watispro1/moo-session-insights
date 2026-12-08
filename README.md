@@ -7,7 +7,8 @@ the HUD spreads across the screen in one small panel: health, resources, kills, 
 gold per minute, time survived, and a short damage/heal feed.
 
 No gameplay changes, no automation, no input injection, no cheating. The mod only reads
-frames and renders DOM.
+frames and renders DOM. Session totals (kills, deaths, best streak, gold, lives) carry
+across a reload; the current life never does.
 
 ```
 +-- SESSION INSIGHTS - AJ ---------------- - x --+
@@ -86,6 +87,7 @@ runtime dependencies.
 | Action | How |
 | --- | --- |
 | Show/hide the panel | `Alt+Shift+S` or the `x` button |
+| One-line bar | `Alt+Shift+C` or the `min` / `full` button |
 | Remove the mod | `Alt+Shift+U` or the `unload` link in the footer (reload to bring it back) |
 | Move | drag the header |
 | Resize | drag the bottom-right corner |
@@ -96,15 +98,31 @@ Only those two `Alt+Shift` combos are intercepted, and only when the chat box is
 focused. The panel never takes keyboard focus, and its root is `pointer-events: none`, so
 the game canvas outside the panel keeps receiving clicks.
 
-Panel geometry and visibility persist in `localStorage` under
-`moo-session-insights:panel:v1`. The mod reads that key and nothing else.
+Panel geometry, visibility and the one-line mode persist in `localStorage` under
+`moo-session-insights:panel:v1`.
+
+### Session persistence and the one-line bar
+
+Session totals live under `moo-session-insights:session:v1`: lives, kills, deaths, best
+streak and gold earned. The mod writes them about 0.4 s after a counter changes and
+restores them on load, so a reload keeps your session score while the HUD's per-life
+numbers start clean. A record older than 8 hours is ignored, so a session does not resume
+days later. The current life, feed and last hit are never stored.
+
+`Alt+Shift+C` (or the `min` button) collapses the panel to a single line: a health bar,
+health, gold and streak. It stays that way across reloads, and expands back to the full
+panel automatically when a **new** life starts after the one already on screen. The first
+life after a page load does not expand it, so reloading mid-game keeps the bar you chose.
+
+That is the only storage the mod touches: two namespaced keys, both readable in the
+browser's storage inspector.
 
 ## Build and test locally
 
 ```bash
 npm install
 npm run typecheck     # tsc --noEmit
-npm test              # 23 unit tests (decoder, packet mapping, reducer), run with node:test
+npm test              # 31 unit tests (decoder, packets, reducer, session store), run with node:test
 npm run build         # dist/session-insights.js, ~55 KB unminified IIFE
 npm run harness:build
 npm run harness:serve # http://localhost:3000
@@ -181,7 +199,7 @@ install, including this one, as code with full access to the page.
 
 ## What was verified
 
-- `npm run typecheck` passes; `npm test` passes 23/23; `npm run build` produces the bundle.
+- `npm run typecheck` passes; `npm test` passes 31/31; `npm run build` produces the bundle.
 - The built mod was loaded in Chromium through the repo's harness on 2026-12-08. The panel
   rendered, decoded 19 frames, updated health/resources/gold/kills/deaths/age, showed the
   last-hit readout, the five-entry feed and the life summary, and recorded one outgoing
@@ -193,6 +211,12 @@ install, including this one, as code with full access to the page.
   position and size, and the check passed again. Pointer capture is stubbed in the
   harness because synthetic pointers are never active, so a real mouse drag with capture
   was not exercised.
+- Session persistence and the one-line bar were checked in the harness. With both storage
+  keys cleared from a page that does not run the mod, a full scripted life wrote
+  `{lives:2,kills:2,deaths:1,bestStreak:2,goldEarned:120}`; after a reload the session check
+  read exactly those totals back before the first spawn frame, and the second life
+  continued from them (`lives:4,kills:4,deaths:2`). Toggling `min` gave a 171x54 bar with the
+  full body hidden, and a respawn expanded it back to the saved 328x306 panel.
 - Not verified: the live sandbox (no MooModding login), the Studio compiler with this
   multi-file source, `moo dev`/`moo publish`, and how the real server's `"h"` broadcasts
   behave for the local player. See `PLATFORM-REVIEW.md` for the platform research and its
