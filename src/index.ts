@@ -13,12 +13,13 @@
 import { createFrameDecoder } from "./decoder";
 import { toSessionEvent } from "./packets";
 import type { SessionEvent } from "./packets";
+import { loadSession, saveSession } from "./session-store";
 import { createInitialState, reduce } from "./state";
 import type { SessionState } from "./types";
 import { createOverlay } from "./ui";
 import type { Overlay, OverlayMeta } from "./ui";
 
-export const VERSION = "1.0.0";
+export const VERSION = "1.1.0";
 const LOG_PREFIX = "[Session Insights]";
 
 type Connection = OverlayMeta["connection"];
@@ -39,6 +40,7 @@ export interface SessionInsightsApi {
   getMeta(): OverlayMeta;
   getDecoderStats(): ReturnType<typeof createFrameDecoder>["stats"];
   togglePanel(): void;
+  toggleCompact(): void;
   unload(): void;
 }
 
@@ -65,7 +67,16 @@ function boot(): void {
 
   const now = (): number => Date.now();
   const decoder = createFrameDecoder({ pageMsgpack: window.msgpack, now });
-  let state = createInitialState(now());
+  const store = ((): Storage | null => {
+    try {
+      return window.localStorage;
+    } catch {
+      return null;
+    }
+  })();
+  // Session counters resume across a reload; the current life never does.
+  const restored = loadSession(store, now());
+  let state = createInitialState(now(), restored?.totals ?? null);
   let overlaysMounted = false;
   let connection: Connection = "waiting";
   let rx = 0;
@@ -74,6 +85,7 @@ function boot(): void {
   let handlerErrors = 0;
   let renderQueued = false;
   let renderTimer: ReturnType<typeof setTimeout> | null = null;
+  let sessionTimer: ReturnType<typeof setTimeout> | null = null;
   let tickTimer: ReturnType<typeof setInterval> | null = null;
   let destroyed = false;
 
@@ -110,12 +122,22 @@ function boot(): void {
     }, 120);
   };
 
+  const scheduleSessionSave = (): void => {
+    if (sessionTimer) clearTimeout(sessionTimer);
+    sessionTimer = setTimeout(() => {
+      sessionTimer = null;
+      if (!destroyed) saveSession(store, state.totals, now());
+    }, 400);
+  };
+
   const apply = (event: SessionEvent | null): void => {
     if (!event) return;
     try {
+      const previousTotals = state.totals;
       const next = reduce(state, event, now());
       if (next !== state) {
         state = next;
+        if (next.totals !== previousTotals) scheduleSessionSave();
         scheduleRender();
       }
     } catch (error) {
@@ -278,6 +300,11 @@ function boot(): void {
       /* ignore */
     }
     if (renderTimer) clearTimeout(renderTimer);
+    if (sessionTimer) {
+      clearTimeout(sessionTimer);
+      sessionTimer = null;
+      saveSession(store, state.totals, now());
+    }
     if (tickTimer) clearInterval(tickTimer);
     renderTimer = null;
     tickTimer = null;
@@ -297,13 +324,16 @@ function boot(): void {
     if (event.repeat) return;
     if (isChatFocused(document)) return;
     const code = event.code;
-    if (code !== "KeyS" && code !== "KeyU") return;
+    if (code !== "KeyS" && code !== "KeyU" && code !== "KeyC") return;
     // The combo belongs to the mod, so the game never sees it. No other key is
     // ever intercepted.
     event.preventDefault();
     event.stopImmediatePropagation();
     if (code === "KeyS") {
       overlay?.toggle();
+      scheduleRender();
+    } else if (code === "KeyC") {
+      overlay?.toggleCompact();
       scheduleRender();
     } else {
       unload();
@@ -330,6 +360,10 @@ function boot(): void {
     getDecoderStats: () => decoder.stats,
     togglePanel: () => {
       overlay?.toggle();
+      scheduleRender();
+    },
+    toggleCompact: () => {
+      overlay?.toggleCompact();
       scheduleRender();
     },
     unload,
@@ -363,7 +397,7 @@ function boot(): void {
 
   console.info(
     `${LOG_PREFIX} v${VERSION} active. Decoder: ${decoderName}. Waiting for the game socket. ` +
-      `Alt+Shift+S toggles the panel, Alt+Shift+U unloads.`,
+      `Alt+Shift+S toggles the panel, Alt+Shift+C switches to the one-line bar, Alt+Shift+U unloads.`,
   );
 }
 
