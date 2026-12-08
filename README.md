@@ -1,2 +1,195 @@
-# moo-session-insights
-Read-only MooMoo.io session telemetry overlay, packaged as a moomodding.io hook mod (TypeScript, WebSocket + msgpack).
+# Session Insights
+
+A read-only session telemetry overlay for MooMoo.io, packaged as a `hook` mod for
+[moomodding.io](https://moomodding.io). It wraps the page's WebSocket before the game
+connects, decodes the msgpack frames the client already exchanges, and shows the numbers
+the HUD spreads across the screen in one small panel: health, resources, kills, streak,
+gold per minute, time survived, and a short damage/heal feed.
+
+No gameplay changes, no automation, no input injection, no cheating. The mod only reads
+frames and renders DOM.
+
+![Session Insights panel running in the browser harness](docs/panel-harness.jpg)
+
+*The screenshot above is the browser harness in this repo (a fake socket feeding real
+frame shapes), not the live sandbox. See "What was verified".*
+
+```
++-- SESSION INSIGHTS - AJ ---------------- - x --+
+| HP   [############--------]          76/100    |
+| FOOD 100   WOOD 65   STONE 30   GOLD 120       |
+| KILLS 2    STREAK x2   DEATHS 1                |
+| GOLD/MIN 34   THIS LIFE 2m 10s   AGE 3         |
+| DAMAGE AND HEALS                               |
+| -25 taken                              3s ago  |
+| +31 dealt                              6s ago  |
+| +8 healed                              9s ago  |
+| active | page msgpack        rx 412 tx 96      |
++------------------------------------------------+
+  last hit: -25 (3s ago), hp 76
+```
+
+## What it tracks, and where the numbers come from
+
+All values are decoded from the game's own server frames. The wire format was read from
+the client the sandbox serves (`/assets/bundle.js`, modules `src/js/libs/io-client.js` and
+`src/js/data/player.js`), not guessed:
+
+| Frame | Meaning | Used for |
+| --- | --- | --- |
+| `["io-init", [socketId]]` | connection handshake | diagnostics |
+| `["1", [sid]]` | `setupGame(yourSID)` | start of a life, self player id |
+| `["2", [[id, sid, name, x, y, dir, health, maxHealth, scale, skinColor], isYou]]` | `addPlayer` | self name and starting health |
+| `["9", ["food"\|"wood"\|"stone"\|"points", value, 1]]` | `updatePlayerValue` | resources; `points` is the HUD gold |
+| `["9", ["kills", value, 1]]` | `updatePlayerValue` | kills, streak, session totals |
+| `["h", [sid, health]]` | `updateHealth` | self health, damage taken, healing received, last hit |
+| `["t", [x, y, value, 1]]` | `showText` | damage dealt (positive) and heals (negative) |
+| `["11", []]` | you died | life summary, deaths, streak reset |
+| `["15", [xp, maxXP, age]]` | `updateAge` | age |
+
+Positions (`33`), objects, chats (`ch`), minimap pings and item counts are decoded but
+deliberately not stored. The mod never records chat text and never keeps a player list.
+
+## Install on moomodding.io
+
+The mod is a normal `hook` project: `mod.json` has `"type": "hook"`, `"entry": "src/index.ts"`,
+`"community": true`, `"status": "active"`.
+
+### Option A - CLI
+
+```bash
+npm i -g moomodding          # provides `moo` and `moomodding`, v2.0.1 at the time of writing
+moo login
+git clone https://github.com/watispro1/moo-session-insights
+cd moo-session-insights
+npm install
+npm run build                # produces dist/session-insights.js (the browser-ready bundle)
+moo dev                      # watches the folder and syncs it to your cloud workspace
+```
+
+`moo dev` prints a sandbox/Studio link; open it and the loader runs hook mods at
+document-start, before the game creates its socket. Publish a release with:
+
+```bash
+moo publish patch -m "Session Insights 1.0.0"
+```
+
+### Option B - Studio
+
+1. Open <https://moomodding.io/studio> and create a new project of type `hook`.
+2. Copy this repository's `src/` files (and `mod.json`) into the project, or paste the
+   built single-file bundle into the project entry if the Studio compiler does not follow
+   the multi-file TypeScript imports.
+3. Save, then open the sandbox. The panel appears once the game socket opens.
+
+If the Studio only accepts one entry file, run `npm run build` and replace the contents of
+`src/index.ts` with `dist/session-insights.js`; it is self-contained and has no imports or
+runtime dependencies.
+
+## Hotkeys and settings
+
+| Action | How |
+| --- | --- |
+| Show/hide the panel | `Alt+Shift+S` or the `x` button |
+| Remove the mod | `Alt+Shift+U` or the `unload` link in the footer (reload to bring it back) |
+| Move | drag the header |
+| Resize | drag the bottom-right corner |
+| Collapse | the `-` button |
+| Dismiss a life summary | its `close` button (it also hides itself after 15 s) |
+
+Only those two `Alt+Shift` combos are intercepted, and only when the chat box is not
+focused. The panel never takes keyboard focus, and its root is `pointer-events: none`, so
+the game canvas outside the panel keeps receiving clicks.
+
+Panel geometry and visibility persist in `localStorage` under
+`moo-session-insights:panel:v1`. The mod reads that key and nothing else.
+
+## Build and test locally
+
+```bash
+npm install
+npm run typecheck     # tsc --noEmit
+npm test              # 23 unit tests (decoder, packet mapping, reducer), run with node:test
+npm run build         # dist/session-insights.js, ~55 KB unminified IIFE
+npm run harness:build
+npm run harness:serve # http://localhost:3000
+```
+
+The harness (`test/harness/`) installs a fake `WebSocket` before the built mod loads, then
+drives it with msgpack frames encoded in the same `[type, args]` shape the game uses. It
+can also emit a corrupt frame, a text frame, and close/reopen the socket, and it counts
+clicks on the pretend canvas so click-through is visible.
+
+Dependencies are limited to msgpack (`@msgpack/msgpack`, used to encode test fixtures and
+in the harness; the mod itself prefers the page's own `msgpack` global and falls back to
+its own small decoder) and build tooling (esbuild, TypeScript, types). There are no runtime
+npm dependencies, so the source can be compiled by the Studio without an install step.
+
+## How it is put together
+
+| File | Role |
+| --- | --- |
+| `src/msgpack.ts` | dependency-free msgpack decoder (fallback for the page global) |
+| `src/decoder.ts` | pure frame decoder: ArrayBuffer/Uint8Array to `[type, args]`, page decoder first, guarded fallbacks, failure stats |
+| `src/packets.ts` | pure mapping from verified wire types to semantic session events |
+| `src/state.ts` | pure reducer, bounded feed, derived gold/min and life duration |
+| `src/ui.ts` | panel DOM, drag, resize, rendering, life summary |
+| `src/ui-css.ts` | namespaced stylesheet and panel geometry limits |
+| `src/ui-support.ts` | panel settings, localStorage persistence and formatting helpers |
+| `src/index.ts` | WebSocket hook (constructor wrap, send tee, message listener), rendering loop, hotkeys, teardown |
+| `test/` | unit tests and the browser harness |
+
+Failure handling: every frame is decoded inside a guard; a bad frame increments a counter
+shown in the footer and is dropped, never thrown. If the page's msgpack is missing or
+broken, the internal decoder takes over. If the socket closes or the player respawns,
+state resets per life while session totals stay. A duplicate spawn announcement does not
+count as a second life. The feed is capped at five entries and no per-player or per-object
+state is allocated.
+
+## Known limitations
+
+- **Hook timing matters.** `window.WebSocket` must be wrapped before the game constructs
+  its socket. The loader's `document-start` hook type does this. If the mod is loaded late
+  (document-end, or pasted after the game connected), it cannot retrofit the existing
+  socket and the footer will stay on "waiting for socket".
+- Self damage is observed through the server's `"h"` health broadcasts. If the server does
+  not broadcast your own health in a given situation, the last-hit readout can miss a hit
+  even though the HUD updates locally. This could not be checked in the live game (see
+  below).
+- Gold is the game's `points` resource. It resets each life (the client's `resetResources`
+  zeroes it on spawn), so gold/min is a per-life figure.
+- Kills come from the server's kill counter; team/alliance kills and AI kills are whatever
+  the server reports.
+- Positions, other players' health and objects are intentionally not tracked, so there is
+  no radar, ESP, aim or automation of any kind.
+- Text frames are not decoded. If the protocol ever moved away from msgpack, the panel
+  would report decode failures instead of guessing.
+- The panel is an overlay. The loader's own header comment states a platform rule of
+  "zero visual DOM overlays on sandbox screens"; nothing in the loader enforces it, but a
+  UI mod may be judged differently in the Community Gallery. Keep the unload hotkey in
+  mind, and see `PLATFORM-REVIEW.md`.
+
+## Security note
+
+Mods on this platform run as ordinary page scripts: they share the game's origin, DOM,
+storage and network access. This mod reads only WebSocket frames and its own
+`localStorage` key. It does not read the game's account/ticket storage, does not make
+network requests, does not eval code and does not touch other sites. Treat any mod you
+install, including this one, as code with full access to the page.
+
+## What was verified
+
+- `npm run typecheck` passes; `npm test` passes 23/23; `npm run build` produces the bundle.
+- The built mod was loaded in Chromium through the repo's harness on 2026-12-08. The panel
+  rendered, decoded 19 frames, updated health/resources/gold/kills/deaths/age, showed the
+  last-hit readout, the five-entry feed and the life summary, and recorded one outgoing
+  frame (`tx 1`) plus the spawn request. Hide/show, persistence and the panel's click
+  isolation were exercised there.
+- Not verified: the live sandbox (no MooModding login), the Studio compiler with this
+  multi-file source, `moo dev`/`moo publish`, and how the real server's `"h"` broadcasts
+  behave for the local player. See `PLATFORM-REVIEW.md` for the platform research and its
+  verified/inferred split.
+
+## License
+
+MIT, copyright AJ. See [LICENSE](LICENSE).
