@@ -9,11 +9,6 @@ gold per minute, time survived, and a short damage/heal feed.
 No gameplay changes, no automation, no input injection, no cheating. The mod only reads
 frames and renders DOM.
 
-![Session Insights panel running in the browser harness](docs/panel-harness.jpg)
-
-*The screenshot above is the browser harness in this repo (a fake socket feeding real
-frame shapes), not the live sandbox. See "What was verified".*
-
 ```
 +-- SESSION INSIGHTS - AJ ---------------- - x --+
 | HP   [############--------]          76/100    |
