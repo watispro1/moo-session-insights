@@ -297,3 +297,30 @@ test("malformed wire payloads map to ignored events", () => {
     assert.equal(event?.kind, "ignored", `${type} with ${JSON.stringify(args)} should be ignored`);
   }
 });
+
+test("a restored session seeds totals but not the current life", () => {
+  const restored = { lives: 3, kills: 7, deaths: 2, bestStreak: 4, goldEarned: 500 };
+  const state = createInitialState(1_000, restored);
+  assert.deepEqual(state.totals, restored);
+  assert.notEqual(state.totals, restored);
+  assert.equal(state.kills, 0);
+  assert.equal(state.deaths, 0);
+  assert.equal(state.streak, 0);
+  assert.equal(state.lifeStartedAt, null);
+  assert.equal(state.lastLife, null);
+});
+
+test("a restored session keeps accumulating across a new life", () => {
+  const h = harness();
+  h.state = createInitialState(1_000, { lives: 2, kills: 5, deaths: 1, bestStreak: 3, goldEarned: 200 });
+  spawnAndPlay(h);
+  h.receive("9", ["kills", 1, 1]);
+  h.receive("9", ["points", 40, 1]);
+  h.receive("11", []);
+  assert.equal(h.state.totals.kills, 6);
+  assert.equal(h.state.totals.deaths, 2);
+  assert.equal(h.state.totals.lives, 3);
+  assert.equal(h.state.totals.goldEarned, 240);
+  // The restored best streak is higher than anything this life produced.
+  assert.equal(h.state.totals.bestStreak, 3);
+});
