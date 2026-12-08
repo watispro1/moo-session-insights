@@ -14,12 +14,13 @@ import { createFrameDecoder } from "./decoder";
 import { toSessionEvent } from "./packets";
 import type { SessionEvent } from "./packets";
 import { loadSession, saveSession } from "./session-store";
-import { createInitialState, reduce } from "./state";
+import type { SessionSnapshot } from "./session-store";
+import { createInitialState, reduce, resetSessionTotals } from "./state";
 import type { SessionState } from "./types";
 import { createOverlay } from "./ui";
 import type { Overlay, OverlayMeta } from "./ui";
 
-export const VERSION = "1.1.0";
+export const VERSION = "1.2.0";
 const LOG_PREFIX = "[Session Insights]";
 
 type Connection = OverlayMeta["connection"];
@@ -41,6 +42,7 @@ export interface SessionInsightsApi {
   getDecoderStats(): ReturnType<typeof createFrameDecoder>["stats"];
   togglePanel(): void;
   toggleCompact(): void;
+  resetSession(): void;
   unload(): void;
 }
 
@@ -76,7 +78,7 @@ function boot(): void {
   })();
   // Session counters resume across a reload; the current life never does.
   const restored = loadSession(store, now());
-  let state = createInitialState(now(), restored?.totals ?? null);
+  let state = createInitialState(now(), restored?.totals ?? null, restored?.history ?? null);
   let overlaysMounted = false;
   let connection: Connection = "waiting";
   let rx = 0;
@@ -122,11 +124,13 @@ function boot(): void {
     }, 120);
   };
 
+  const sessionSnapshot = (): SessionSnapshot => ({ totals: state.totals, history: state.history });
+
   const scheduleSessionSave = (): void => {
     if (sessionTimer) clearTimeout(sessionTimer);
     sessionTimer = setTimeout(() => {
       sessionTimer = null;
-      if (!destroyed) saveSession(store, state.totals, now());
+      if (!destroyed) saveSession(store, sessionSnapshot(), now());
     }, 400);
   };
 
@@ -144,6 +148,14 @@ function boot(): void {
       handlerErrors += 1;
       console.warn(`${LOG_PREFIX} reducer failed:`, error);
     }
+  };
+
+  const resetSession = (): void => {
+    if (destroyed) return;
+    state = resetSessionTotals(state);
+    // Persist the cleared session now rather than waiting for the debounce.
+    saveSession(store, sessionSnapshot(), now());
+    scheduleRender();
   };
 
   const handleInbound = (raw: unknown): void => {
@@ -303,7 +315,7 @@ function boot(): void {
     if (sessionTimer) {
       clearTimeout(sessionTimer);
       sessionTimer = null;
-      saveSession(store, state.totals, now());
+      saveSession(store, sessionSnapshot(), now());
     }
     if (tickTimer) clearInterval(tickTimer);
     renderTimer = null;
@@ -344,7 +356,7 @@ function boot(): void {
     if (overlaysMounted || destroyed) return;
     overlaysMounted = true;
     try {
-      overlay = createOverlay({ onUnload: unload });
+      overlay = createOverlay({ onUnload: unload, onResetSession: resetSession });
       overlay.mount();
       render();
     } catch (error) {
@@ -366,6 +378,7 @@ function boot(): void {
       overlay?.toggleCompact();
       scheduleRender();
     },
+    resetSession,
     unload,
   };
 
