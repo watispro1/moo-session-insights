@@ -94,7 +94,7 @@ runtime dependencies.
 | Collapse | the `-` button |
 | Dismiss a life summary | its `close` button (it also hides itself after 15 s) |
 
-Only those two `Alt+Shift` combos are intercepted, and only when the chat box is not
+Only those three `Alt+Shift` combos are intercepted, and only when the chat box is not
 focused. The panel never takes keyboard focus, and its root is `pointer-events: none`, so
 the game canvas outside the panel keeps receiving clicks.
 
@@ -123,7 +123,7 @@ browser's storage inspector.
 npm install
 npm run typecheck     # tsc --noEmit
 npm test              # 31 unit tests (decoder, packets, reducer, session store), run with node:test
-npm run build         # dist/session-insights.js, ~55 KB unminified IIFE
+npm run build         # dist/session-insights.js, ~61 KB unminified IIFE
 npm run harness:build
 npm run harness:serve # http://localhost:3000
 ```
@@ -137,8 +137,10 @@ It also checks the panel geometry. On load it drags the header and the resize gr
 synthetic pointer events, compares the rendered rectangle with the value written to
 `localStorage`, and on the next load verifies the panel is restored at that position and
 size. Results are printed under "Geometry checks"; the `run drag + resize test` button
-repeats the drag and resize on demand, and `reset stored geometry` clears the key and
-reloads.
+repeats the drag and resize on demand, and `reset stored geometry and session` clears both
+storage keys. The mod rewrites them shortly after a clear, so that button navigates to
+`test/harness/reset.html`, which clears the keys on a page that does not load the mod and
+then redirects back.
 
 Dependencies are limited to msgpack (`@msgpack/msgpack`, used to encode test fixtures and
 in the harness; the mod itself prefers the page's own `msgpack` global and falls back to
