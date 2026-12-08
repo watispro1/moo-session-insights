@@ -17,6 +17,8 @@ export interface PanelSettings {
   h: number;
   visible: boolean;
   collapsed: boolean;
+  /** One-line mode: health, gold and streak only. */
+  compact: boolean;
 }
 
 export interface StorageLike {
@@ -37,6 +39,7 @@ export function defaultSettings(doc: Document): PanelSettings {
     h: height,
     visible: true,
     collapsed: false,
+    compact: false,
   };
 }
 
@@ -58,6 +61,7 @@ export function loadSettings(storage: StorageLike | null, doc: Document): PanelS
       h: number(value.h, MIN_HEIGHT, MAX_HEIGHT, fallback.h),
       visible: value.visible !== false,
       collapsed: value.collapsed === true,
+      compact: value.compact === true,
     };
   } catch {
     return fallback;

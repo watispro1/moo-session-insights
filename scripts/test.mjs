@@ -11,6 +11,7 @@ await rm(outdir, { recursive: true, force: true });
 await build({
   entryPoints: [
     path.join(root, "test", "decoder.test.ts"),
+    path.join(root, "test", "session-store.test.ts"),
     path.join(root, "test", "state.test.ts"),
   ],
   outdir,
@@ -19,7 +20,9 @@ await build({
   platform: "node",
   target: ["node20"],
   external: ["@msgpack/msgpack", "node:test", "node:assert/strict", "node:fs"],
-  outExtension: { ".js": ".mjs" },
+  outExtension: {
+    ".js": ".mjs",
+  },
   sourcemap: false,
   legalComments: "none",
 });
