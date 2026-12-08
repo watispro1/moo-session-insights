@@ -293,17 +293,19 @@ function runGeometryTest(fresh = false): void {
       afterResize.y === afterDrag.y,
   );
 
-  // The overlay debounces its localStorage write by 150 ms.
+  // Capture the rectangle now: by the time the debounced write lands the panel
+  // may already be in the compact mode that the next check toggles, so reading
+  // the live panel here would race with it.
+  const expected = rectOf(panel);
   window.setTimeout(() => {
     const stored = readStoredGeometry();
-    const final = rectOf(panel);
     reportGeometry(
-      `saved ${stored ? fmtRect(stored) : "nothing"}, panel ${fmtRect(final)}`,
+      `saved ${stored ? fmtRect(stored) : "nothing"}, panel ${fmtRect(expected)}`,
       stored !== null &&
-        stored.x === final.x &&
-        stored.y === final.y &&
-        stored.w === final.w &&
-        stored.h === final.h,
+        stored.x === expected.x &&
+        stored.y === expected.y &&
+        stored.w === expected.w &&
+        stored.h === expected.h,
     );
   }, 400);
 }
