@@ -60,6 +60,7 @@ export interface Overlay {
   hide(): void;
   isVisible(): boolean;
   toggle(): void;
+  toggleCompact(): void;
 }
 
 export function createOverlay(options: OverlayOptions = {}): Overlay {
@@ -99,6 +100,15 @@ export function createOverlay(options: OverlayOptions = {}): Overlay {
   let footCounts: HTMLElement | null = null;
   let dot: HTMLElement | null = null;
   let title: HTMLElement | null = null;
+  let compactBtn: HTMLButtonElement | null = null;
+  let miniHpFill: HTMLDivElement | null = null;
+  let miniHp: HTMLElement | null = null;
+  let miniGold: HTMLElement | null = null;
+  let miniStreak: HTMLElement | null = null;
+  // The life the panel has already seen. A *new* life after this one expands the
+  // compact bar; the first life of a page load does not, so a compact panel
+  // survives a reload.
+  let lastLifeStartedAt: number | null = null;
 
   function save(): void {
     if (!storage) return;
@@ -128,14 +138,29 @@ export function createOverlay(options: OverlayOptions = {}): Overlay {
 
   function applyGeometry(): void {
     if (!panel) return;
+    panel.classList.toggle("si-mini", settings.compact);
     panel.style.left = `${Math.round(settings.x)}px`;
     panel.style.top = `${Math.round(settings.y)}px`;
-    panel.style.width = `${Math.round(settings.w)}px`;
-    panel.style.height = settings.collapsed ? "auto" : `${Math.round(settings.h)}px`;
-    panel.classList.toggle("si-collapsed", settings.collapsed);
+    if (settings.compact) {
+      panel.style.width = "";
+      panel.style.height = "";
+    } else {
+      panel.style.width = `${Math.round(settings.w)}px`;
+      panel.style.height = settings.collapsed ? "auto" : `${Math.round(settings.h)}px`;
+    }
+    panel.classList.toggle("si-collapsed", settings.collapsed && !settings.compact);
+    if (compactBtn) {
+      compactBtn.textContent = settings.compact ? "full" : "min";
+      compactBtn.title = settings.compact
+        ? "Back to the full panel (Alt+Shift+C)"
+        : "Compact one-line mode (Alt+Shift+C)";
+    }
     if (hit) {
+      hit.hidden = !settings.visible || settings.compact;
       hit.style.left = `${Math.round(settings.x)}px`;
-      hit.style.top = `${Math.round(settings.y + (panel.offsetHeight || settings.h) + 6)}px`;
+      hit.style.top = `${Math.round(
+        settings.y + (settings.compact ? 44 : panel.offsetHeight || settings.h) + 6,
+      )}px`;
     }
     if (summaryEl) {
       // Keep the summary beside the panel instead of covering the live numbers.
@@ -161,13 +186,20 @@ export function createOverlay(options: OverlayOptions = {}): Overlay {
     save();
   }
 
+  function setCompact(compact: boolean): void {
+    if (settings.compact === compact) return;
+    settings.compact = compact;
+    applyGeometry();
+    save();
+  }
+
   function showSummary(summary: LifeSummary, now: number): void {
     if (!summaryEl || !summaryBody) return;
     summaryAt = summary.endedAt;
     summaryBody.textContent = `${summaryText(summary)} Age ${summary.age ?? "--"}. Kills in life: ${summary.kills}. Gold this life: ${Math.round(
       summary.goldEarned,
     )}.`;
-    summaryEl.hidden = !settings.visible;
+    summaryEl.hidden = !settings.visible || settings.compact;
     applyGeometry();
     if (summaryTimer) clearTimeout(summaryTimer);
     summaryTimer = setTimeout(() => {
@@ -196,8 +228,20 @@ export function createOverlay(options: OverlayOptions = {}): Overlay {
     title.className = "si-title";
     title.textContent = "Session Insights";
 
+    const compactBtnLocal = doc.createElement("button");
+    compactBtnLocal.className = "si-btn si-compact";
+    compactBtnLocal.type = "button";
+    compactBtnLocal.tabIndex = -1;
+    compactBtnLocal.title = "Compact one-line mode (Alt+Shift+C)";
+    compactBtnLocal.textContent = "min";
+    compactBtnLocal.addEventListener("click", (event) => {
+      event.stopPropagation();
+      setCompact(!settings.compact);
+    });
+    compactBtn = compactBtnLocal;
+
     const collapse = doc.createElement("button");
-    collapse.className = "si-btn";
+    collapse.className = "si-btn si-collapse";
     collapse.type = "button";
     collapse.tabIndex = -1;
     collapse.title = "Collapse or expand the panel";
@@ -220,8 +264,28 @@ export function createOverlay(options: OverlayOptions = {}): Overlay {
       setVisible(false);
     });
 
-    head.append(dot, title, collapse, hide);
+    head.append(dot, title, compactBtnLocal, collapse, hide);
     panel.appendChild(head);
+
+    // The one-line mode: health bar, health, gold, streak.
+    const mini = doc.createElement("div");
+    mini.className = "si-mini-bar";
+    const miniTrack = doc.createElement("div");
+    miniTrack.className = "si-hp-track";
+    miniHpFill = doc.createElement("div");
+    miniHpFill.className = "si-hp-fill";
+    miniTrack.appendChild(miniHpFill);
+    miniHp = doc.createElement("span");
+    miniHp.className = "si-mini-value";
+    miniHp.textContent = "--/--";
+    miniGold = doc.createElement("span");
+    miniGold.className = "si-mini-value si-dim";
+    miniGold.textContent = "G --";
+    miniStreak = doc.createElement("span");
+    miniStreak.className = "si-mini-value si-dim";
+    miniStreak.textContent = "--";
+    mini.append(miniTrack, miniHp, miniGold, miniStreak);
+    panel.appendChild(mini);
 
     body = doc.createElement("div");
     body.className = "si-body";
@@ -467,12 +531,19 @@ export function createOverlay(options: OverlayOptions = {}): Overlay {
 
       const maxHealth = state.maxHealth ?? 100;
       const health = state.health;
+      const healthPct = health === null ? 0 : Math.min(100, Math.max(0, (health / maxHealth) * 100));
       if (hpFill) {
-        const pct = health === null ? 0 : Math.min(100, Math.max(0, (health / maxHealth) * 100));
-        hpFill.style.width = `${pct.toFixed(1)}%`;
-        hpFill.classList.toggle("si-low", pct <= 33);
+        hpFill.style.width = `${healthPct.toFixed(1)}%`;
+        hpFill.classList.toggle("si-low", healthPct <= 33);
+      }
+      if (miniHpFill) {
+        miniHpFill.style.width = `${healthPct.toFixed(1)}%`;
+        miniHpFill.classList.toggle("si-low", healthPct <= 33);
       }
       if (hpText) hpText.textContent = health === null ? "--" : `${Math.round(health)}/${Math.round(maxHealth)}`;
+      if (miniHp) miniHp.textContent = health === null ? "--/--" : `${Math.round(health)}/${Math.round(maxHealth)}`;
+      if (miniGold) miniGold.textContent = `G ${fmtNumber(state.gold)}`;
+      if (miniStreak) miniStreak.textContent = state.streak > 0 ? `x${state.streak}` : "--";
 
       const values: Record<string, string> = {
         food: fmtNumber(state.food),
@@ -533,7 +604,16 @@ export function createOverlay(options: OverlayOptions = {}): Overlay {
           hit.classList.add("si-quiet");
           hit.textContent = "last hit: none";
         }
-        hit.hidden = !settings.visible;
+        hit.hidden = !settings.visible || settings.compact;
+      }
+
+      // A new life after the one we have seen expands the one-line panel. The
+      // first life of a page load is recorded without expanding.
+      if (state.lifeStartedAt !== null) {
+        if (lastLifeStartedAt !== null && state.lifeStartedAt !== lastLifeStartedAt) {
+          setCompact(false);
+        }
+        lastLifeStartedAt = state.lifeStartedAt;
       }
 
       if (state.lastLife && state.summaryAt !== null && state.summaryAt !== summaryAt) {
@@ -568,6 +648,12 @@ export function createOverlay(options: OverlayOptions = {}): Overlay {
       title = null;
       hpFill = null;
       hpText = null;
+      compactBtn = null;
+      miniHpFill = null;
+      miniHp = null;
+      miniGold = null;
+      miniStreak = null;
+      lastLifeStartedAt = null;
       text.clear();
       cells.clear();
     },
@@ -586,6 +672,10 @@ export function createOverlay(options: OverlayOptions = {}): Overlay {
 
     toggle(): void {
       setVisible(!settings.visible);
+    },
+
+    toggleCompact(): void {
+      setCompact(!settings.compact);
     },
   };
 }
