@@ -8,6 +8,7 @@
 
 import type { SessionEvent } from "./packets";
 import type {
+  DamageTick,
   FeedEntry,
   FeedKind,
   LastHit,
@@ -17,6 +18,11 @@ import type {
 } from "./types";
 
 export const FEED_LIMIT = 5;
+/** Finished lives kept for the recent-lives list and the JSON export. */
+export const HISTORY_LIMIT = 10;
+/** Window used by the damage-per-second readout. */
+export const DAMAGE_WINDOW_MS = 10_000;
+const DAMAGE_TICK_LIMIT = 24;
 
 const EMPTY_TOTALS: SessionTotals = {
   lives: 0,
@@ -26,7 +32,11 @@ const EMPTY_TOTALS: SessionTotals = {
   goldEarned: 0,
 };
 
-export function createInitialState(now: number, totals?: SessionTotals | null): SessionState {
+export function createInitialState(
+  now: number,
+  totals?: SessionTotals | null,
+  history?: readonly LifeSummary[] | null,
+): SessionState {
   return {
     sessionStartedAt: now,
     socketId: null,
@@ -47,6 +57,7 @@ export function createInitialState(now: number, totals?: SessionTotals | null): 
     lifeKills: 0,
     lifeGoldEarned: 0,
     lastHit: null,
+    recentDamage: [],
     feed: [],
     nextFeedId: 1,
     lastLife: null,
@@ -54,6 +65,7 @@ export function createInitialState(now: number, totals?: SessionTotals | null): 
     respawnRequestedAt: null,
     // A stored session resumes its counters; the current life still starts empty.
     totals: totals ? { ...totals } : EMPTY_TOTALS,
+    history: history ? history.slice(0, HISTORY_LIMIT) : [],
   };
 }
 
@@ -96,6 +108,7 @@ function startLife(state: SessionState, sid: number | null, now: number): Sessio
     lifeKills: 0,
     lifeGoldEarned: 0,
     lastHit: null,
+    recentDamage: [],
     feed: [],
     summaryAt: null,
     respawnRequestedAt: null,
@@ -126,6 +139,7 @@ function endLife(state: SessionState, now: number): SessionState {
     summaryAt: now,
     streak: 0,
     totals: { ...state.totals, deaths: state.totals.deaths + 1 },
+    history: [summary, ...state.history].slice(0, HISTORY_LIMIT),
   };
 }
 
@@ -209,7 +223,11 @@ export function reduce(state: SessionState, event: SessionEvent, now: number): S
       if (delta === 0) return next;
       if (delta < 0) {
         const hit: LastHit = { amount: Math.round(-delta), at: now, healthAfter: event.value };
-        return addFeed({ ...next, lastHit: hit }, "damage-taken", -delta, now);
+        const recentDamage: DamageTick[] = [
+          ...state.recentDamage.filter((tick) => now - tick.at <= DAMAGE_WINDOW_MS),
+          { at: now, amount: -delta },
+        ].slice(-DAMAGE_TICK_LIMIT);
+        return addFeed({ ...next, lastHit: hit, recentDamage }, "damage-taken", -delta, now);
       }
       return addFeed(next, "heal", delta, now);
     }
@@ -239,12 +257,27 @@ export function reduce(state: SessionState, event: SessionEvent, now: number): S
   }
 }
 
+/** Clears the stored session. The life in progress keeps counting. */
+export function resetSessionTotals(state: SessionState): SessionState {
+  return { ...state, totals: EMPTY_TOTALS, history: [] };
+}
+
 /** Gold (points) gained per minute during the current life; null until measurable. */
 export function goldPerMinute(state: SessionState, now: number): number | null {
   if (!state.alive || state.lifeStartedAt === null) return null;
   const minutes = (now - state.lifeStartedAt) / 60000;
   if (minutes < 0.05) return null;
   return Math.round(state.lifeGoldEarned / minutes);
+}
+
+/** Damage taken per second over the recent window; 0 when nothing landed. */
+export function damagePerSecond(state: SessionState, now: number): number {
+  let total = 0;
+  for (const tick of state.recentDamage) {
+    if (now - tick.at <= DAMAGE_WINDOW_MS) total += tick.amount;
+  }
+  if (total <= 0) return 0;
+  return Math.round((total / (DAMAGE_WINDOW_MS / 1000)) * 10) / 10;
 }
 
 /** Milliseconds survived in the current life, or the finished life's length. */
