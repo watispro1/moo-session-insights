@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Session Insights harness</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #0d120e;
+        --line: #1d2a1f;
+        --text: #dfeada;
+        --muted: #8fa88a;
+        --accent: #7ee559;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font: 13px/1.45 "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
+      }
+      header {
+        padding: 14px 18px 10px;
+        border-bottom: 1px solid var(--line);
+      }
+      h1 { margin: 0 0 4px; font-size: 16px; letter-spacing: 0.04em; }
+      p.note { margin: 0; color: var(--muted); max-width: 780px; }
+      main { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(300px, 0.85fr); gap: 14px; padding: 14px 18px 28px; }
+      @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+      #stage {
+        position: relative;
+        min-height: 460px;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background:
+          radial-gradient(circle at 30% 20%, rgba(126, 229, 89, 0.08), transparent 55%),
+          repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.03) 0 1px, transparent 1px 32px),
+          repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.03) 0 1px, transparent 1px 32px);
+        overflow: hidden;
+      }
+      #stage .caption { position: absolute; left: 12px; top: 10px; color: var(--muted); font-size: 12px; }
+      #click-count { position: absolute; left: 12px; bottom: 10px; color: var(--accent); font-size: 12px; }
+      .controls { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+      button {
+        background: #162017;
+        color: var(--text);
+        border: 1px solid #2a3a2c;
+        border-radius: 4px;
+        padding: 5px 8px;
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+      }
+      button:hover { border-color: var(--accent); }
+      #frame-log {
+        height: 210px;
+        overflow: auto;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 8px;
+        background: #0a0f0b;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11px;
+        color: #a9c9a0;
+      }
+      h2 { font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin: 12px 0 6px; }
+      pre {
+        margin: 0;
+        max-height: 300px;
+        overflow: auto;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 8px;
+        background: #0a0f0b;
+        font-size: 11px;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Session Insights - browser harness</h1>
+      <p class="note">
+        Not the live game. A fake WebSocket is installed before the built mod loads, then real
+        [type, args] msgpack frames drive the panel. Click the empty stage to verify the overlay does
+        not block the game surface; clicks on the panel are stopped at the panel.
+      </p>
+    </header>
+    <main>
+      <section>
+        <div id="stage">
+          <div class="caption">Pretend game canvas</div>
+          <div id="click-count">stage clicks: 0</div>
+        </div>
+      </section>
+      <section>
+        <div class="controls">
+          <button data-emit="io-init" data-args="[42]">io-init</button>
+          <button data-emit="1" data-args="[7]">spawn</button>
+          <button data-emit="9" data-args='["food", 100, 1]'>food 100</button>
+          <button data-emit="9" data-args='["points", 50, 1]'>gold 50</button>
+          <button data-emit="h" data-args="[7, 60]">hp 60</button>
+          <button data-emit="t" data-args="[0, 0, 22, 1]">dealt 22</button>
+          <button data-emit="9" data-args='["kills", 1, 1]'>1 kill</button>
+          <button data-emit="11" data-args="[]">death</button>
+          <button id="emit-bad">bad msgpack</button>
+          <button id="emit-text">text frame</button>
+          <button id="toggle-panel">toggle panel</button>
+          <button id="close-socket">close socket</button>
+          <button id="reopen-socket">new socket</button>
+        </div>
+        <h2>Mod state</h2>
+        <pre id="mod-state">mod API not present</pre>
+        <h2>Frames</h2>
+        <div id="frame-log"></div>
+      </section>
+    </main>
+    <script src="/test/harness/harness.bundle.js"></script>
+  </body>
+</html>
