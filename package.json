@@ -1,0 +1,22 @@
+{
+  "name": "moo-session-insights",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Session Insights - a read-only MooMoo.io session telemetry mod for moomodding.io",
+  "license": "MIT",
+  "author": "AJ",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node scripts/test.mjs",
+    "harness:build": "node scripts/build-harness.mjs",
+    "harness:serve": "node test/harness/serve.mjs"
+  },
+  "devDependencies": {
+    "@msgpack/msgpack": "^3.1.2",
+    "@types/node": "^24.0.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.0"
+  }
+}

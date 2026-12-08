@@ -1,0 +1,10 @@
+{
+  "name": "Session Insights",
+  "slug": "session-insights",
+  "type": "hook",
+  "version": "1.0.0",
+  "entry": "src/index.ts",
+  "community": true,
+  "description": "Read-only session telemetry overlay for MooMoo.io: health, resources, kills, streak, gold per minute, life time and a short damage/heal feed, decoded from the page WebSocket.",
+  "status": "active"
+}

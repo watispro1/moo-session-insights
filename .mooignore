@@ -1,0 +1,16 @@
+# MooModding CLI ignore list (see `moo publish`)
+node_modules/
+.git/
+.vscode/
+.idea/
+dist/
+build/
+.test-build/
+*.log
+.env
+.env.*
+.DS_Store
+package-lock.json
+test/
+scripts/
+docs/
