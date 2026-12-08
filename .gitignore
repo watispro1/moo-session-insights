@@ -6,3 +6,6 @@ test/harness/harness.bundle.js
 .env
 .env.*
 .DS_Store
+
+# local install lockfile; the repo is installed with npm install
+package-lock.json
