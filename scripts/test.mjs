@@ -13,6 +13,7 @@ await build({
     path.join(root, "test", "decoder.test.ts"),
     path.join(root, "test", "session-store.test.ts"),
     path.join(root, "test", "state.test.ts"),
+    path.join(root, "test", "ui-support.test.ts"),
   ],
   outdir,
   bundle: true,

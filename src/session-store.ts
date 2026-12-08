@@ -1,13 +1,17 @@
 /**
- * Session totals persistence.
+ * Session persistence: the counters plus a short life history.
  *
- * Only the five session counters are stored, not the whole reducer state: the
- * current life, feed and player identity are server data and mean nothing after
- * a reload. Reads are validated and guarded, so a corrupt or stale record is
- * ignored instead of being trusted.
+ * Only session-level data is stored, not the whole reducer state: the current
+ * life, feed, last hit and player identity are server data and mean nothing
+ * after a reload. Reads are validated and guarded, so a corrupt or stale record
+ * is ignored instead of trusted.
+ *
+ * `history` arrived in 1.2.0. Records written by 1.1.0 have no history and
+ * still load, with an empty list.
  */
 
-import type { SessionTotals } from "./types";
+import { HISTORY_LIMIT } from "./state";
+import type { LifeSummary, SessionTotals } from "./types";
 
 export const SESSION_KEY = "moo-session-insights:session:v1";
 
@@ -19,8 +23,12 @@ export interface SessionStorage {
   setItem(key: string, value: string): void;
 }
 
-export interface StoredSession {
+export interface SessionSnapshot {
   readonly totals: SessionTotals;
+  readonly history: readonly LifeSummary[];
+}
+
+export interface StoredSession extends SessionSnapshot {
   readonly savedAt: number;
 }
 
@@ -32,6 +40,40 @@ function count(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
 }
 
+function maybeNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function sanitizeSummary(value: unknown): LifeSummary | null {
+  if (!value || typeof value !== "object") return null;
+  const entry = value as Record<string, unknown>;
+  const startedAt = maybeNumber(entry.startedAt);
+  const endedAt = maybeNumber(entry.endedAt);
+  if (startedAt === null || endedAt === null) return null;
+  return {
+    startedAt,
+    endedAt,
+    survivedMs: count(entry.survivedMs),
+    kills: count(entry.kills),
+    goldEarned: count(entry.goldEarned),
+    age: maybeNumber(entry.age),
+    food: maybeNumber(entry.food),
+    wood: maybeNumber(entry.wood),
+    stone: maybeNumber(entry.stone),
+  };
+}
+
+function sanitizeHistory(value: unknown): LifeSummary[] {
+  if (!Array.isArray(value)) return [];
+  const entries: LifeSummary[] = [];
+  for (const candidate of value) {
+    const entry = sanitizeSummary(candidate);
+    if (entry) entries.push(entry);
+  }
+  entries.sort((a, b) => b.endedAt - a.endedAt);
+  return entries.slice(0, HISTORY_LIMIT);
+}
+
 /** Returns the stored session, or null when there is none, it is stale, or it is unusable. */
 export function loadSession(storage: SessionStorage | null, now: number): StoredSession | null {
   if (!storage) return null;
@@ -40,7 +82,7 @@ export function loadSession(storage: SessionStorage | null, now: number): Stored
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object") return null;
-    const value = parsed as { totals?: unknown; savedAt?: unknown };
+    const value = parsed as { totals?: unknown; history?: unknown; savedAt?: unknown };
     if (typeof value.savedAt !== "number" || !Number.isFinite(value.savedAt)) return null;
     if (now - value.savedAt > SESSION_MAX_AGE_MS) return null;
     if (!value.totals || typeof value.totals !== "object") return null;
@@ -54,6 +96,7 @@ export function loadSession(storage: SessionStorage | null, now: number): Stored
         bestStreak: count(totals.bestStreak),
         goldEarned: count(totals.goldEarned),
       },
+      history: sanitizeHistory(value.history),
     };
   } catch {
     return null;
@@ -61,10 +104,22 @@ export function loadSession(storage: SessionStorage | null, now: number): Stored
 }
 
 /** Best effort: storage can be missing, blocked or full, and none of that may break the mod. */
-export function saveSession(storage: SessionStorage | null, totals: SessionTotals, now: number): void {
+export function saveSession(
+  storage: SessionStorage | null,
+  snapshot: SessionSnapshot,
+  now: number,
+): void {
   if (!storage) return;
   try {
-    storage.setItem(SESSION_KEY, JSON.stringify({ totals, savedAt: now }));
+    storage.setItem(
+      SESSION_KEY,
+      JSON.stringify({
+        totals: snapshot.totals,
+        // Sort before trimming: the newest lives are the ones worth keeping.
+        history: [...snapshot.history].sort((a, b) => b.endedAt - a.endedAt).slice(0, HISTORY_LIMIT),
+        savedAt: now,
+      }),
+    );
   } catch {
     /* persistence is a nicety; the live panel keeps working */
   }

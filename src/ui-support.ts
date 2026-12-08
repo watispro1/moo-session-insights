@@ -6,7 +6,10 @@
  */
 
 import { MAX_HEIGHT, MAX_WIDTH, MIN_HEIGHT, MIN_WIDTH } from "./ui-css";
-import type { FeedEntry, LifeSummary } from "./types";
+import type { FeedEntry, LifeSummary, SessionState, SessionTotals } from "./types";
+
+/** HP percentage at or below which the panel switches to its alert state. */
+export const LOW_HP_PCT = 35;
 
 export const STORAGE_KEY = "moo-session-insights:panel:v1";
 
@@ -96,6 +99,48 @@ export function feedClass(entry: FeedEntry): string {
   if (entry.kind === "damage-taken") return "si-taken";
   if (entry.kind === "damage-dealt") return "si-dealt";
   return "si-heal";
+}
+
+/**
+ * The low-health nudge, or null when there is nothing to say. It only reads
+ * state: the player still presses the key themselves.
+ */
+export function healHint(
+  state: Pick<SessionState, "alive" | "health" | "maxHealth" | "food">,
+): string | null {
+  if (!state.alive || state.health === null) return null;
+  const max = state.maxHealth ?? 100;
+  if (max <= 0) return null;
+  if ((state.health / max) * 100 > LOW_HP_PCT) return null;
+  return state.food !== null && state.food > 0 ? "low hp - eat now (E)" : "low hp - no food";
+}
+
+/** Kills per death across the session, always one decimal place. */
+export function kdText(totals: SessionTotals): string {
+  if (totals.deaths <= 0) return `${totals.kills}.0`;
+  return (totals.kills / totals.deaths).toFixed(1);
+}
+
+/** One line for the recent-lives list. */
+export function lifeLine(summary: LifeSummary): string {
+  const kills = summary.kills === 1 ? "1 kill" : `${summary.kills} kills`;
+  return `${fmtDuration(summary.survivedMs)}  ${kills}  ${Math.round(summary.goldEarned)}g`;
+}
+
+/** The whole session as JSON, for the copy button. */
+export function sessionExportJson(state: SessionState, exportedAt: number): string {
+  return JSON.stringify(
+    {
+      mod: "session-insights",
+      exportedAt,
+      sessionStartedAt: state.sessionStartedAt,
+      name: state.name,
+      totals: state.totals,
+      history: state.history,
+    },
+    null,
+    2,
+  );
 }
 
 export function summaryText(summary: LifeSummary): string {

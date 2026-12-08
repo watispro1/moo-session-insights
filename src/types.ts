@@ -25,6 +25,12 @@ export interface LastHit {
   readonly healthAfter: number | null;
 }
 
+/** One damage event, kept briefly for the damage-per-second readout. */
+export interface DamageTick {
+  readonly at: number;
+  readonly amount: number;
+}
+
 export interface LifeSummary {
   readonly startedAt: number;
   readonly endedAt: number;
@@ -67,10 +73,14 @@ export interface SessionState {
   /** Gold gained during the current (or last) life. */
   readonly lifeGoldEarned: number;
   readonly lastHit: LastHit | null;
+  /** Damage taken inside the recent window, for the damage-per-second readout. */
+  readonly recentDamage: readonly DamageTick[];
   readonly feed: readonly FeedEntry[];
   readonly nextFeedId: number;
   readonly lastLife: LifeSummary | null;
   readonly summaryAt: number | null;
   readonly respawnRequestedAt: number | null;
   readonly totals: SessionTotals;
+  /** Newest-first summaries of finished lives, bounded and stored with the session. */
+  readonly history: readonly LifeSummary[];
 }
