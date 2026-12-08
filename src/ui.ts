@@ -9,6 +9,7 @@
  */
 
 import {
+  damagePerSecond,
   goldPerMinute,
   lifeDurationMs,
 } from "./state";
@@ -31,7 +32,11 @@ import {
   fmtAgo,
   fmtDuration,
   fmtNumber,
+  healHint,
+  kdText,
+  lifeLine,
   loadSettings,
+  sessionExportJson,
   summaryText,
 } from "./ui-support";
 
@@ -50,6 +55,7 @@ export interface OverlayOptions {
   readonly document?: Document;
   readonly storage?: StorageLike | null;
   readonly onUnload?: () => void;
+  readonly onResetSession?: () => void;
 }
 
 export interface Overlay {
@@ -105,6 +111,13 @@ export function createOverlay(options: OverlayOptions = {}): Overlay {
   let miniHp: HTMLElement | null = null;
   let miniGold: HTMLElement | null = null;
   let miniStreak: HTMLElement | null = null;
+  let alertEl: HTMLDivElement | null = null;
+  let sessionGold: HTMLElement | null = null;
+  let livesList: HTMLUListElement | null = null;
+  let livesEmpty: HTMLElement | null = null;
+  let copyBtn: HTMLButtonElement | null = null;
+  let copyTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastState: SessionState | null = null;
   // The life the panel has already seen. A *new* life after this one expands the
   // compact bar; the first life of a page load does not, so a compact panel
   // survives a reload.
@@ -121,6 +134,35 @@ export function createOverlay(options: OverlayOptions = {}): Overlay {
         /* storage can be blocked in private mode; position is a nicety */
       }
     }, 150);
+  }
+
+  function copySession(): void {
+    if (!lastState) return;
+    const json = sessionExportJson(lastState, Date.now());
+    const flash = (label: string): void => {
+      if (!copyBtn) return;
+      copyBtn.textContent = label;
+      if (copyTimer) clearTimeout(copyTimer);
+      copyTimer = setTimeout(() => {
+        copyTimer = null;
+        if (copyBtn) copyBtn.textContent = "copy";
+      }, 1600);
+    };
+    // Clipboard access can be refused; the console copy always works.
+    const fallback = (): void => {
+      console.info(json);
+      flash("see console");
+    };
+    try {
+      const clipboard = doc.defaultView?.navigator?.clipboard;
+      if (clipboard && typeof clipboard.writeText === "function") {
+        clipboard.writeText(json).then(() => flash("copied"), fallback);
+        return;
+      }
+    } catch {
+      /* fall through to the console */
+    }
+    fallback();
   }
 
   function clampPosition(): void {
@@ -189,6 +231,7 @@ export function createOverlay(options: OverlayOptions = {}): Overlay {
   function setCompact(compact: boolean): void {
     if (settings.compact === compact) return;
     settings.compact = compact;
+    if (compact && alertEl) alertEl.hidden = true;
     applyGeometry();
     save();
   }
@@ -291,6 +334,12 @@ export function createOverlay(options: OverlayOptions = {}): Overlay {
     body.className = "si-body";
     panel.appendChild(body);
 
+    const alert = doc.createElement("div");
+    alert.className = "si-alert";
+    alert.hidden = true;
+    alertEl = alert;
+    body.appendChild(alert);
+
     const hpRow = doc.createElement("div");
     hpRow.className = "si-row";
     const hpLabel = doc.createElement("span");
@@ -353,6 +402,50 @@ export function createOverlay(options: OverlayOptions = {}): Overlay {
     }
     body.appendChild(stats);
 
+    const session = doc.createElement("div");
+    session.className = "si-session";
+    const sessionHead = doc.createElement("div");
+    sessionHead.className = "si-session-head";
+    const sessionTitle = doc.createElement("span");
+    sessionTitle.className = "si-feed-title";
+    sessionTitle.textContent = "Session";
+    sessionGold = doc.createElement("span");
+    sessionGold.className = "si-session-gold";
+    sessionGold.textContent = "0g";
+    const reset = doc.createElement("button");
+    reset.className = "si-link";
+    reset.type = "button";
+    reset.tabIndex = -1;
+    reset.title = "Clear the stored session totals and life history (this life keeps counting)";
+    reset.textContent = "reset";
+    reset.addEventListener("click", (event) => {
+      event.stopPropagation();
+      options.onResetSession?.();
+    });
+    sessionHead.append(sessionTitle, sessionGold, reset);
+    const sessionGrid = doc.createElement("div");
+    sessionGrid.className = "si-res";
+    for (const [key, label] of [
+      ["sessionKills", "Kills"],
+      ["sessionDeaths", "Deaths"],
+      ["sessionKd", "K/D"],
+      ["sessionBest", "Best"],
+    ] as const) {
+      const cell = doc.createElement("div");
+      cell.className = "si-cell";
+      const cellLabel = doc.createElement("span");
+      cellLabel.className = "si-label";
+      cellLabel.textContent = label;
+      const value = doc.createElement("span");
+      value.className = "si-value";
+      value.textContent = "--";
+      cell.append(cellLabel, value);
+      text.set(key, value);
+      sessionGrid.appendChild(cell);
+    }
+    session.append(sessionHead, sessionGrid);
+    body.appendChild(session);
+
     const feed = doc.createElement("div");
     feed.className = "si-feed";
     const feedTitle = doc.createElement("div");
@@ -365,6 +458,19 @@ export function createOverlay(options: OverlayOptions = {}): Overlay {
     feedEmpty.textContent = "No combat events yet.";
     feed.append(feedTitle, feedList, feedEmpty);
     body.appendChild(feed);
+
+    const lives = doc.createElement("div");
+    lives.className = "si-lives";
+    const livesTitle = doc.createElement("div");
+    livesTitle.className = "si-feed-title";
+    livesTitle.textContent = "Recent lives";
+    livesList = doc.createElement("ul");
+    livesList.className = "si-feed-list";
+    livesEmpty = doc.createElement("div");
+    livesEmpty.className = "si-feed-empty";
+    livesEmpty.textContent = "No finished lives yet.";
+    lives.append(livesTitle, livesList, livesEmpty);
+    body.appendChild(lives);
 
     const foot = doc.createElement("div");
     foot.className = "si-foot";
@@ -382,7 +488,17 @@ export function createOverlay(options: OverlayOptions = {}): Overlay {
       event.stopPropagation();
       options.onUnload?.();
     });
-    foot.append(footStatus, footCounts, unload);
+    copyBtn = doc.createElement("button");
+    copyBtn.className = "si-link";
+    copyBtn.type = "button";
+    copyBtn.tabIndex = -1;
+    copyBtn.title = "Copy this session as JSON";
+    copyBtn.textContent = "copy";
+    copyBtn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      copySession();
+    });
+    foot.append(footStatus, footCounts, copyBtn, unload);
     body.appendChild(foot);
 
     const resize = doc.createElement("div");
@@ -521,6 +637,7 @@ export function createOverlay(options: OverlayOptions = {}): Overlay {
 
     render(state: SessionState, meta: OverlayMeta, now: number): void {
       if (!panel || destroyed) return;
+      lastState = state;
 
       const dotOn = meta.connection === "active";
       if (dot) {
@@ -545,6 +662,14 @@ export function createOverlay(options: OverlayOptions = {}): Overlay {
       if (miniGold) miniGold.textContent = `G ${fmtNumber(state.gold)}`;
       if (miniStreak) miniStreak.textContent = state.streak > 0 ? `x${state.streak}` : "--";
 
+      const hint = healHint(state);
+      if (alertEl) {
+        alertEl.textContent = hint ?? "";
+        alertEl.hidden = hint === null || settings.compact;
+      }
+      panel.classList.toggle("si-low-hp", hint !== null);
+      if (sessionGold) sessionGold.textContent = `${Math.round(state.totals.goldEarned)}g`;
+
       const values: Record<string, string> = {
         food: fmtNumber(state.food),
         wood: fmtNumber(state.wood),
@@ -556,6 +681,10 @@ export function createOverlay(options: OverlayOptions = {}): Overlay {
         gpm: fmtNumber(goldPerMinute(state, now)),
         life: fmtDuration(lifeDurationMs(state, now)),
         age: state.age === null ? "--" : String(Math.round(state.age)),
+        sessionKills: String(state.totals.kills),
+        sessionDeaths: String(state.totals.deaths),
+        sessionKd: kdText(state.totals),
+        sessionBest: state.totals.bestStreak > 0 ? `x${state.totals.bestStreak}` : "--",
       };
       for (const [key, el] of cells) el.textContent = values[key] ?? "--";
       for (const [key, el] of text) el.textContent = values[key] ?? "--";
@@ -579,6 +708,21 @@ export function createOverlay(options: OverlayOptions = {}): Overlay {
         }
       }
 
+      if (livesList && livesEmpty) {
+        livesList.replaceChildren();
+        const recent = state.history.slice(0, 3);
+        livesEmpty.hidden = recent.length > 0;
+        for (const summary of recent) {
+          const item = doc.createElement("li");
+          const label = doc.createElement("span");
+          label.textContent = lifeLine(summary);
+          const when = doc.createElement("span");
+          when.textContent = fmtAgo(summary.endedAt, now);
+          item.append(label, when);
+          livesList.appendChild(item);
+        }
+      }
+
       if (footStatus) {
         const status =
           meta.connection === "waiting"
@@ -595,14 +739,16 @@ export function createOverlay(options: OverlayOptions = {}): Overlay {
       }
 
       if (hit) {
+        const dps = damagePerSecond(state, now);
+        const dpsText = dps > 0 ? ` - ${dps}/s taken` : "";
         if (state.lastHit) {
           hit.classList.remove("si-quiet");
           hit.textContent = `last hit: -${state.lastHit.amount} (${fmtAgo(state.lastHit.at, now)})${
             state.lastHit.healthAfter !== null ? `, hp ${Math.round(state.lastHit.healthAfter)}` : ""
-          }`;
+          }${dpsText}`;
         } else {
           hit.classList.add("si-quiet");
-          hit.textContent = "last hit: none";
+          hit.textContent = dpsText ? `no recent hit${dpsText}` : "last hit: none";
         }
         hit.hidden = !settings.visible || settings.compact;
       }
@@ -653,6 +799,14 @@ export function createOverlay(options: OverlayOptions = {}): Overlay {
       miniHp = null;
       miniGold = null;
       miniStreak = null;
+      alertEl = null;
+      sessionGold = null;
+      livesList = null;
+      livesEmpty = null;
+      copyBtn = null;
+      if (copyTimer) clearTimeout(copyTimer);
+      copyTimer = null;
+      lastState = null;
       lastLifeStartedAt = null;
       text.clear();
       cells.clear();
