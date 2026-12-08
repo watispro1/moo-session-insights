@@ -115,6 +115,13 @@ drives it with msgpack frames encoded in the same `[type, args]` shape the game 
 can also emit a corrupt frame, a text frame, and close/reopen the socket, and it counts
 clicks on the pretend canvas so click-through is visible.
 
+It also checks the panel geometry. On load it drags the header and the resize grip with
+synthetic pointer events, compares the rendered rectangle with the value written to
+`localStorage`, and on the next load verifies the panel is restored at that position and
+size. Results are printed under "Geometry checks"; the `run drag + resize test` button
+repeats the drag and resize on demand, and `reset stored geometry` clears the key and
+reloads.
+
 Dependencies are limited to msgpack (`@msgpack/msgpack`, used to encode test fixtures and
 in the harness; the mod itself prefers the page's own `msgpack` global and falls back to
 its own small decoder) and build tooling (esbuild, TypeScript, types). There are no runtime
@@ -180,6 +187,12 @@ install, including this one, as code with full access to the page.
   last-hit readout, the five-entry feed and the life summary, and recorded one outgoing
   frame (`tx 1`) plus the spawn request. Hide/show, persistence and the panel's click
   isolation were exercised there.
+- The harness geometry check (synthetic `PointerEvent`s at the header and the resize grip)
+  moved the panel by 40x20, resized it by 40x30, and the saved JSON matched the rendered
+  rectangle (`52,416 288x306`). After a reload the panel came back at exactly that
+  position and size, and the check passed again. Pointer capture is stubbed in the
+  harness because synthetic pointers are never active, so a real mouse drag with capture
+  was not exercised.
 - Not verified: the live sandbox (no MooModding login), the Studio compiler with this
   multi-file source, `moo dev`/`moo publish`, and how the real server's `"h"` broadcasts
   behave for the local player. See `PLATFORM-REVIEW.md` for the platform research and its
