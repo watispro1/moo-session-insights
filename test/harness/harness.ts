@@ -86,6 +86,7 @@ function logLine(line: string): void {
 }
 
 const STORAGE_KEY = "moo-session-insights:panel:v1";
+const SESSION_KEY = "moo-session-insights:session:v1";
 const ROOT_ID = "moo-session-insights-root";
 
 const geometryEl = document.getElementById("geometry-check");
@@ -177,6 +178,70 @@ function checkRestoredGeometry(): void {
   reportGeometry(
     `restored ${fmtRect(rect)} from ${fmtRect(stored)}`,
     rect.x === stored.x && rect.y === stored.y && rect.w === stored.w && rect.h === stored.h,
+  );
+}
+
+function readStoredSession(): { totals: Record<string, number>; savedAt: number } | null {
+  try {
+    const raw = window.localStorage.getItem(SESSION_KEY);
+    if (!raw) return null;
+    const value = JSON.parse(raw) as { totals?: Record<string, number>; savedAt?: number };
+    if (!value || typeof value !== "object" || !value.totals || typeof value.totals !== "object") {
+      return null;
+    }
+    return { totals: value.totals, savedAt: Number(value.savedAt) };
+  } catch {
+    return null;
+  }
+}
+
+function checkRestoredSession(): void {
+  const stored = readStoredSession();
+  if (!stored) {
+    reportGeometry("no stored session yet (first load)", true);
+    return;
+  }
+  const totals = window.__mooSessionInsights?.getState().totals;
+  if (!totals) {
+    reportGeometry("mod state missing", false);
+    return;
+  }
+  const fields = ["lives", "kills", "deaths", "bestStreak", "goldEarned"] as const;
+  const ok = fields.every((key) => totals[key] === stored.totals[key]);
+  reportGeometry(
+    `session restored ${JSON.stringify(totals)} from ${JSON.stringify(stored.totals)}`,
+    ok,
+  );
+}
+
+function compactState(): { mini: boolean; w: number; h: number } {
+  const panel = panelEl();
+  if (!panel) return { mini: false, w: 0, h: 0 };
+  const rect = rectOf(panel);
+  return { mini: panel.classList.contains("si-mini"), w: rect.w, h: rect.h };
+}
+
+function runCompactCheck(): void {
+  const panel = panelEl();
+  const button = document.querySelector<HTMLButtonElement>(`#${ROOT_ID} .si-compact`);
+  if (!panel || !button) {
+    reportGeometry("compact button missing", false);
+    return;
+  }
+  button.click();
+  const after = compactState();
+  const bodyHidden = getComputedStyle(document.querySelector(`#${ROOT_ID} .si-body`) as Element).display === "none";
+  reportGeometry(
+    `compact toggled: mini=${after.mini} ${after.w}x${after.h} bodyHidden=${bodyHidden}`,
+    after.mini && after.h < 80 && after.w < 420 && bodyHidden,
+  );
+}
+
+function checkExpandedOnRespawn(): void {
+  const state = compactState();
+  reportGeometry(
+    `respawn expanded: mini=${state.mini} ${state.w}x${state.h}`,
+    !state.mini && state.h > 120,
   );
 }
 
@@ -295,12 +360,16 @@ function bootstrap(): void {
   // Restore check runs before the automatic drag so it sees the geometry the
   // previous page load saved.
   window.setTimeout(checkRestoredGeometry, 700);
+  // Before the scripted spawn (600 ms), so the check sees only restored totals.
+  window.setTimeout(checkRestoredSession, 350);
   window.setTimeout(() => runGeometryTest(), 1800);
+  window.setTimeout(runCompactCheck, 2600);
+  window.setTimeout(checkExpandedOnRespawn, 9200);
 
   document.getElementById("run-geometry")?.addEventListener("click", () => runGeometryTest(true));
   document.getElementById("reset-geometry")?.addEventListener("click", () => {
-    window.localStorage.removeItem(STORAGE_KEY);
-    window.location.reload();
+    // reset.html clears the keys with the mod absent, then redirects here.
+    window.location.assign("/test/harness/reset.html");
   });
 
   document.querySelectorAll<HTMLButtonElement>("[data-emit]").forEach((button) => {
@@ -353,6 +422,9 @@ function bootstrap(): void {
     [6900, () => socket?.send(msgpackEncode(["M", []]))],
     [7600, () => emit("h", [7, 0])],
     [7700, () => emit("11", [])],
+    // Respawn: the compact bar must expand when a new life starts.
+    [8400, () => emit("1", [8])],
+    [8600, () => emit("2", [[42, 8, "AJ", 300, 410, 1.2, 100, 100, 45, 3], true])],
   ];
   for (const [delay, action] of script) window.setTimeout(action, delay);
 }
