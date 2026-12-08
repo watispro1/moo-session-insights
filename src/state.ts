@@ -26,7 +26,7 @@ const EMPTY_TOTALS: SessionTotals = {
   goldEarned: 0,
 };
 
-export function createInitialState(now: number): SessionState {
+export function createInitialState(now: number, totals?: SessionTotals | null): SessionState {
   return {
     sessionStartedAt: now,
     socketId: null,
@@ -52,7 +52,8 @@ export function createInitialState(now: number): SessionState {
     lastLife: null,
     summaryAt: null,
     respawnRequestedAt: null,
-    totals: EMPTY_TOTALS,
+    // A stored session resumes its counters; the current life still starts empty.
+    totals: totals ? { ...totals } : EMPTY_TOTALS,
   };
 }
 

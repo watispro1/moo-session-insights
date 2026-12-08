@@ -47,6 +47,32 @@ export const PANEL_CSS = `
   user-select: none;
 }
 #${ROOT_ID} .si-panel[hidden] { display: none; }
+#${ROOT_ID} .si-panel.si-mini {
+  width: auto;
+  min-width: 0;
+  max-width: none;
+  min-height: 0;
+  height: auto !important;
+}
+#${ROOT_ID} .si-panel.si-mini .si-body,
+#${ROOT_ID} .si-panel.si-mini .si-resize,
+#${ROOT_ID} .si-panel.si-mini .si-collapse,
+#${ROOT_ID} .si-panel.si-mini .si-title { display: none; }
+#${ROOT_ID} .si-mini-bar {
+  display: none;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px 5px;
+}
+#${ROOT_ID} .si-panel.si-mini .si-mini-bar { display: flex; }
+#${ROOT_ID} .si-mini-bar .si-hp-track { width: 64px; flex: 0 0 64px; }
+#${ROOT_ID} .si-mini-value {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: #ffffff;
+  white-space: nowrap;
+}
+#${ROOT_ID} .si-mini-value.si-dim { color: #8fa88a; }
 #${ROOT_ID} .si-head {
   display: flex;
   align-items: center;
