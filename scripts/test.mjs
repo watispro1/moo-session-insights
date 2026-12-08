@@ -20,9 +20,7 @@ await build({
   platform: "node",
   target: ["node20"],
   external: ["@msgpack/msgpack", "node:test", "node:assert/strict", "node:fs"],
-  outExtension: {
-    ".js": ".mjs",
-  },
+  outExtension: { ".js": ".mjs" },
   sourcemap: false,
   legalComments: "none",
 });
